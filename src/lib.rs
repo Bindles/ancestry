@@ -225,7 +225,7 @@ where
     ///
     /// A node is not its own ancestor.
     pub fn is_ancestor_of(&self, ancestor: &K, node: &K) -> bool {
-        self.ancestors(node).iter().any(|id| *id == ancestor)
+        self.ancestors(node).contains(&ancestor)
     }
 
     /// Moves a node under a new parent, or makes it a root for `None`.
