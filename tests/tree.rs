@@ -101,6 +101,38 @@ fn orphan_strategies_change_or_keep_the_tree() {
 }
 
 #[test]
+fn indexed_moves_and_deep_walks_stay_consistent() {
+    let mut tree = Tree::new();
+    tree.add_root(0).expect("root");
+    for id in 1..=2_000_u64 {
+        tree.add_child(id, &(id - 1)).expect("child");
+    }
+    assert_eq!(tree.depth(&2_000), Some(2_000));
+    assert_eq!(tree.root(&2_000), Some(&0));
+    assert_eq!(tree.descendants(&0).len(), 2_000);
+    assert_eq!(tree.subtree(&0).len(), 2_001);
+
+    assert_eq!(tree.reparent(&2, Some(&1)), Ok(()));
+    assert_eq!(tree.children(&1), vec![&2]);
+    assert_eq!(tree.reparent(&2, None), Ok(()));
+    assert_eq!(tree.children(&1), Vec::<&u64>::new());
+    assert_eq!(tree.roots(), vec![&0, &2]);
+    assert_eq!(tree.reparent(&2, Some(&0)), Ok(()));
+    assert_eq!(tree.roots(), vec![&0]);
+
+    let mut rootified = sample();
+    assert_eq!(rootified.remove(&1, OrphanStrategy::Rootify), Ok(vec![1]));
+    assert_eq!(rootified.roots(), vec![&2, &4, &5]);
+    assert_eq!(rootified.children(&2), vec![&3]);
+    assert_eq!(rootified.siblings(&2), vec![&4, &5]);
+
+    let removed = tree.remove(&0, OrphanStrategy::Destroy).expect("destroy");
+    assert_eq!(removed.len(), 2_001);
+    assert!(tree.is_empty());
+    assert!(tree.roots().is_empty());
+}
+
+#[test]
 fn materialized_paths_round_trip() {
     assert_eq!(encode_path(&[]), "/");
     assert_eq!(encode_path(&[1, 2]), "/1/2/");

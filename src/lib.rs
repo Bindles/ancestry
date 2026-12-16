@@ -5,7 +5,10 @@
 //! depth. [`encode_path`] and [`decode_path`] read and write the preferred
 //! `materialized_path2` format, `/1/2/`.
 
-use std::collections::BTreeMap;
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// What happens to the children of a removed node.
@@ -52,18 +55,23 @@ impl fmt::Display for TreeError {
 
 impl std::error::Error for TreeError {}
 
-/// A tree stored as parent links, keyed by node id.
+/// A tree stored as parent links plus child and root indexes, keyed by node id.
 ///
-/// Children and roots are returned in key order.
+/// Children and roots are returned in key order. Navigation reads the child
+/// index instead of scanning every node, and descendant walks are iterative.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tree<K> {
     parents: BTreeMap<K, Option<K>>,
+    children: BTreeMap<K, BTreeSet<K>>,
+    roots: BTreeSet<K>,
 }
 
 impl<K> Default for Tree<K> {
     fn default() -> Self {
         Self {
             parents: BTreeMap::new(),
+            children: BTreeMap::new(),
+            roots: BTreeSet::new(),
         }
     }
 }
@@ -99,6 +107,7 @@ where
         if self.parents.contains_key(&id) {
             return Err(TreeError::DuplicateId);
         }
+        let _ = self.roots.insert(id.clone());
         let _ = self.parents.insert(id, None);
         Ok(())
     }
@@ -111,7 +120,8 @@ where
         if !self.parents.contains_key(parent) {
             return Err(TreeError::UnknownParent);
         }
-        let _ = self.parents.insert(id, Some(parent.clone()));
+        let _ = self.parents.insert(id.clone(), Some(parent.clone()));
+        let _ = self.children.entry(parent.clone()).or_default().insert(id);
         Ok(())
     }
 
@@ -122,20 +132,15 @@ where
 
     /// Returns the root nodes in key order.
     pub fn roots(&self) -> Vec<&K> {
-        self.parents
-            .iter()
-            .filter(|(_, parent)| parent.is_none())
-            .map(|(id, _)| id)
-            .collect()
+        self.roots.iter().collect()
     }
 
     /// Returns the direct children of a node in key order.
     pub fn children(&self, id: &K) -> Vec<&K> {
-        self.parents
-            .iter()
-            .filter(|(_, parent)| parent.as_ref() == Some(id))
-            .map(|(child, _)| child)
-            .collect()
+        match self.children.get(id) {
+            Some(children) => children.iter().collect(),
+            None => Vec::new(),
+        }
     }
 
     /// Returns the ancestors of a node from the root down to the parent.
@@ -164,13 +169,22 @@ where
 
     /// Returns the root of a node, or `None` for a missing node.
     pub fn root(&self, id: &K) -> Option<&K> {
-        self.path(id).into_iter().next()
+        let mut current = self.parents.get_key_value(id)?.0;
+        while let Some(parent) = self.parent(current) {
+            current = parent;
+        }
+        Some(current)
     }
 
     /// Returns the number of ancestors, or `None` for a missing node.
     pub fn depth(&self, id: &K) -> Option<usize> {
-        let (key, _) = self.parents.get_key_value(id)?;
-        Some(self.ancestors(key).len())
+        let mut current = self.parents.get_key_value(id)?.0;
+        let mut depth = 0;
+        while let Some(parent) = self.parent(current) {
+            depth += 1;
+            current = parent;
+        }
+        Some(depth)
     }
 
     /// Returns every descendant of a node in depth-first order.
@@ -183,9 +197,15 @@ where
     }
 
     fn collect_descendants<'a>(&'a self, id: &K, result: &mut Vec<&'a K>) {
-        for child in self.children(id) {
-            result.push(child);
-            self.collect_descendants(child, result);
+        let mut stack: Vec<&'a K> = match self.children.get(id) {
+            Some(children) => children.iter().rev().collect(),
+            None => return,
+        };
+        while let Some(node) = stack.pop() {
+            result.push(node);
+            if let Some(children) = self.children.get(node) {
+                stack.extend(children.iter().rev());
+            }
         }
     }
 
@@ -203,29 +223,39 @@ where
 
     /// Returns the other nodes that share the parent of `id`.
     pub fn siblings(&self, id: &K) -> Vec<&K> {
-        if !self.contains(id) {
+        let Some((key, parent)) = self.parents.get_key_value(id) else {
             return Vec::new();
+        };
+        match parent {
+            Some(parent) => match self.children.get(parent) {
+                Some(children) => children.iter().filter(|other| *other != key).collect(),
+                None => Vec::new(),
+            },
+            None => self.roots.iter().filter(|other| *other != key).collect(),
         }
-        let parent = self.parent(id).cloned();
-        let mut result = Vec::new();
-        for (other, other_parent) in &self.parents {
-            if other != id && other_parent == &parent {
-                result.push(other);
-            }
-        }
-        result
     }
 
     /// Returns true when the node exists and has no children.
     pub fn is_leaf(&self, id: &K) -> bool {
-        self.contains(id) && self.children(id).is_empty()
+        self.contains(id)
+            && self
+                .children
+                .get(id)
+                .is_none_or(|children| children.is_empty())
     }
 
     /// Returns true when `ancestor` is above `node`.
     ///
     /// A node is not its own ancestor.
     pub fn is_ancestor_of(&self, ancestor: &K, node: &K) -> bool {
-        self.ancestors(node).contains(&ancestor)
+        let mut current = self.parent(node);
+        while let Some(parent) = current {
+            if parent == ancestor {
+                return true;
+            }
+            current = self.parent(parent);
+        }
+        false
     }
 
     /// Moves a node under a new parent, or makes it a root for `None`.
@@ -233,14 +263,34 @@ where
         if !self.contains(id) {
             return Err(TreeError::NotFound);
         }
-        let new_parent = new_parent.cloned();
-        if let Some(parent) = new_parent.as_ref() {
+        if let Some(parent) = new_parent {
             if !self.contains(parent) {
                 return Err(TreeError::UnknownParent);
             }
             if parent == id || self.is_ancestor_of(id, parent) {
                 return Err(TreeError::Cycle);
             }
+        }
+        let old_parent = self.parents.get(id).cloned().flatten();
+        let new_parent = new_parent.cloned();
+        if old_parent == new_parent {
+            return Ok(());
+        }
+        if let Some(old_parent) = old_parent {
+            if let Some(children) = self.children.get_mut(&old_parent) {
+                let _ = children.remove(id);
+            }
+        } else {
+            let _ = self.roots.remove(id);
+        }
+        if let Some(parent) = new_parent.as_ref() {
+            let _ = self
+                .children
+                .entry(parent.clone())
+                .or_default()
+                .insert(id.clone());
+        } else {
+            let _ = self.roots.insert(id.clone());
         }
         let _ = self.parents.insert(id.clone(), new_parent);
         Ok(())
@@ -255,17 +305,39 @@ where
         if !self.contains(id) {
             return Err(TreeError::NotFound);
         }
+        if strategy == OrphanStrategy::Restrict
+            && self
+                .children
+                .get(id)
+                .is_some_and(|children| !children.is_empty())
+        {
+            return Err(TreeError::HasChildren);
+        }
+        let parent = self.parents.get(id).cloned().flatten();
         match strategy {
             OrphanStrategy::Restrict => {
-                if !self.children(id).is_empty() {
-                    return Err(TreeError::HasChildren);
+                if let Some(parent) = parent {
+                    if let Some(children) = self.children.get_mut(&parent) {
+                        let _ = children.remove(id);
+                    }
+                } else {
+                    let _ = self.roots.remove(id);
                 }
                 let _ = self.parents.remove(id);
+                let _ = self.children.remove(id);
                 Ok(vec![id.clone()])
             }
             OrphanStrategy::Rootify => {
-                let children: Vec<K> = self.children(id).into_iter().cloned().collect();
-                for child in children {
+                if let Some(parent) = parent {
+                    if let Some(children) = self.children.get_mut(&parent) {
+                        let _ = children.remove(id);
+                    }
+                } else {
+                    let _ = self.roots.remove(id);
+                }
+                let direct = self.children.remove(id).unwrap_or_default();
+                for child in direct {
+                    let _ = self.roots.insert(child.clone());
                     let _ = self.parents.insert(child, None);
                 }
                 let _ = self.parents.remove(id);
@@ -273,8 +345,17 @@ where
             }
             OrphanStrategy::Destroy => {
                 let ids: Vec<K> = self.subtree(id).into_iter().cloned().collect();
+                if let Some(parent) = parent {
+                    if let Some(children) = self.children.get_mut(&parent) {
+                        let _ = children.remove(id);
+                    }
+                } else {
+                    let _ = self.roots.remove(id);
+                }
                 for node in &ids {
                     let _ = self.parents.remove(node);
+                    let _ = self.children.remove(node);
+                    let _ = self.roots.remove(node);
                 }
                 Ok(ids)
             }

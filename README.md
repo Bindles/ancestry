@@ -15,7 +15,8 @@ Online: [GitHub](https://github.com/Bindles/ancestry) ·
 ## Status
 
 Version 0.1.0. One crate, no dependencies, tests on stable Rust.
-The core is framework-neutral.
+The core is framework-neutral and enables `#![forbid(unsafe_code)]` and
+`#![warn(missing_docs)]`.
 
 ## Rails to Rust
 
@@ -68,6 +69,29 @@ assert_eq!(tree.root(&3), Some(&3));
 - `encode_path` and `decode_path` use the `materialized_path2` format. The root
   path is `/`; a child stores its ancestors as `/1/2/`.
 - A missing id gives an empty vector or `None` from read methods.
+
+## API
+
+`Tree<K>` uses ordered maps and sets, so navigation reads the child index
+instead of scanning every node; descendant walks are iterative and do not use
+recursion.
+
+| Method | Returns | Description |
+| --- | --- | --- |
+| `new`, `default` | `Tree<K>` | An empty tree. |
+| `len`, `is_empty`, `contains` | `usize`, `bool`, `bool` | Size and node membership. |
+| `add_root(id)` | `Result<(), TreeError>` | Add a root; duplicate ids fail. |
+| `add_child(id, parent)` | `Result<(), TreeError>` | Add below an existing parent. |
+| `parent`, `children`, `roots` | `Option<&K>`, `Vec<&K>`, `Vec<&K>` | Parent lookup and key-ordered children/roots. |
+| `ancestors`, `path`, `root`, `depth` | `Vec<&K>`, `Vec<&K>`, `Option<&K>`, `Option<usize>` | Upward navigation. |
+| `descendants`, `subtree` | `Vec<&K>` | Iterative depth-first order. |
+| `siblings`, `is_leaf`, `is_ancestor_of` | `Vec<&K>`, `bool`, `bool` | Relative queries; `siblings` excludes the node itself. |
+| `reparent(id, parent)` | `Result<(), TreeError>` | Move a node; rejects cycles and missing ids. |
+| `remove(id, strategy)` | `Result<Vec<K>, TreeError>` | Remove with `Destroy`, `Rootify` or `Restrict`; errors leave the tree unchanged. |
+
+`encode_path` and `decode_path` convert between `u64` ancestor lists and the
+`materialized_path2` text format. `TreeError` implements `Display` and
+`std::error::Error`.
 
 ## Limits
 
