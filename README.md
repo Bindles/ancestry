@@ -7,6 +7,11 @@ Materialized-path ids and an in-memory tree with orphan strategies, for Rust.
 A Rust port of the [`ancestry`](https://github.com/stefankroes/ancestry) gem.
 Part of [#rustports](https://github.com/Bindles/bindles#rust-ports-rustports).
 
+Online: [GitHub](https://github.com/Bindles/ancestry) ·
+[Docs](https://bindles-rust-ports-7k5h3q.freebuff.site/docs/ancestry) ·
+[How and why](https://bindles-rust-ports-7k5h3q.freebuff.site/blog/ancestry-how-and-why) ·
+[Map](https://github.com/Bindles/bindles#rust-ports-rustports).
+
 ## Status
 
 Version 0.1.0. One crate, no dependencies, tests on stable Rust.
