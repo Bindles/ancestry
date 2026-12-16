@@ -1,0 +1,13 @@
+[package]
+name = "ancestry"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/Bindles/ancestry"
+description = "Materialized-path ids and an in-memory tree with orphan strategies. A Rust port of the ancestry gem."
+keywords = ["tree", "hierarchy", "materialized-path", "rails"]
+categories = ["data-structures"]
+readme = "README.md"
+
+[dependencies]
